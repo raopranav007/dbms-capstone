@@ -1,0 +1,218 @@
+Pager usage is off.
+BEGIN;
+BEGIN
+DELETE FROM usage_log     WHERE booking_id IN (SELECT booking_id FROM booking WHERE purpose LIKE 'DEMO:%');
+DELETE 0
+DELETE FROM booking_audit WHERE booking_id IN (SELECT booking_id FROM booking WHERE purpose LIKE 'DEMO:%');
+DELETE 0
+DELETE FROM booking       WHERE purpose LIKE 'DEMO:%';
+DELETE 0
+DELETE FROM maintenance   WHERE issue LIKE 'DEMO:%';
+DELETE 0
+UPDATE resource SET status = 'ACTIVE' WHERE resource_code = 'RL-AI';
+UPDATE 1
+COMMIT;
+COMMIT
+SELECT user_id AS fac  FROM app_user WHERE user_role = 'FACULTY'     ORDER BY user_id LIMIT 1 
+SELECT user_id AS fac2 FROM app_user WHERE user_role = 'FACULTY'     ORDER BY user_id OFFSET 1 LIMIT 1 
+SELECT user_id AS crd  FROM app_user WHERE user_role = 'COORDINATOR' ORDER BY user_id LIMIT 1 
+SELECT user_id AS stu  FROM app_user WHERE user_role = 'STUDENT' AND is_active ORDER BY user_id LIMIT 1 
+SELECT user_id AS mnt  FROM app_user WHERE user_role = 'MAINTENANCE' ORDER BY user_id LIMIT 1 
+#### T1  MANDATORY CHALLENGE – Lab-305 booked 10:00-12:00  (COMMIT)
+BEGIN;
+BEGIN
+CALL sp_create_booking(56, ARRAY['LAB-305'], (CURRENT_DATE + 45) + TIME '10:00', (CURRENT_DATE + 45) + TIME '12:00',
+                       'DEMO: DBMS lab – section A', 40, NULL, NULL);
+ p_booking_id | p_status 
+--------------+----------
+          331 | PENDING
+(1 row)
+
+SELECT booking_id AS b1 FROM booking WHERE purpose = 'DEMO: DBMS lab – section A' 
+CALL sp_decide_booking(331, 72, 'APPROVED', 'Approved for DBMS lab');
+CALL
+COMMIT;
+COMMIT
+SELECT booking_ref, status, start_ts, end_ts FROM booking WHERE booking_id = 331;
+  booking_ref   |  status  |      start_ts       |       end_ts        
+----------------+----------+---------------------+---------------------
+ BK270115-00331 | APPROVED | 2027-01-15 10:00:00 | 2027-01-15 12:00:00
+(1 row)
+
+#### T2  Request 11:00-13:00 on Lab-305 overlaps -> REJECTED, transaction ROLLED BACK
+BEGIN;
+BEGIN
+CALL sp_create_booking(57, ARRAY['LAB-305'], (CURRENT_DATE + 45) + TIME '11:00', (CURRENT_DATE + 45) + TIME '13:00',
+                       'DEMO: overlapping request', 30, NULL, NULL);
+psql:06_transactions.sql:43: ERROR:  BOOKING_CONFLICT: LAB-305 is already booked or under maintenance between 2027-01-15 11:00:00 and 2027-01-15 13:00:00
+HINT:  Choose another slot; intervals are half-open [start, end).
+CONTEXT:  PL/pgSQL function trg_fn_booking_item_conflict() line 25 at RAISE
+SQL statement "INSERT INTO booking_item(booking_id, resource_id)
+    SELECT p_booking_id, resource_id FROM resource WHERE resource_code = ANY (p_resource_codes) ORDER BY resource_id"
+PL/pgSQL function sp_create_booking(integer,text[],timestamp without time zone,timestamp without time zone,text,integer,integer,text) line 42 at SQL statement
+ROLLBACK;
+ROLLBACK
+SELECT count(*) AS overlapping_rows_saved FROM booking WHERE purpose = 'DEMO: overlapping request';
+ overlapping_rows_saved 
+------------------------
+                      0
+(1 row)
+
+#### T3  Request 12:00-14:00 on Lab-305 touches but does not overlap -> ACCEPTED (COMMIT)
+BEGIN;
+BEGIN
+CALL sp_create_booking(57, ARRAY['LAB-305'], (CURRENT_DATE + 45) + TIME '12:00', (CURRENT_DATE + 45) + TIME '14:00',
+                       'DEMO: DBMS lab – section B', 30, NULL, NULL);
+ p_booking_id | p_status 
+--------------+----------
+          333 | PENDING
+(1 row)
+
+COMMIT;
+COMMIT
+SELECT booking_ref, status, start_ts, end_ts FROM v_booking_details
+ WHERE resource_code = 'LAB-305' AND start_ts::date = (CURRENT_DATE + 45) ORDER BY start_ts;
+  booking_ref   |  status  |      start_ts       |       end_ts        
+----------------+----------+---------------------+---------------------
+ BK270115-00331 | APPROVED | 2027-01-15 10:00:00 | 2027-01-15 12:00:00
+ BK270115-00333 | PENDING  | 2027-01-15 12:00:00 | 2027-01-15 14:00:00
+(2 rows)
+
+#### T4  ATOMICITY – multi-resource booking (SH-01 + PRJ-001) fails as a whole if one item clashes
+BEGIN;
+BEGIN
+CALL sp_create_booking(56, ARRAY['PRJ-001'], (CURRENT_DATE + 45) + TIME '09:00', (CURRENT_DATE + 45) + TIME '11:00',
+                       'DEMO: projector for class', 1, NULL, NULL);
+ p_booking_id | p_status 
+--------------+----------
+          334 | APPROVED
+(1 row)
+
+COMMIT;
+COMMIT
+BEGIN;
+BEGIN
+CALL sp_create_booking(57, ARRAY['SH-01','PRJ-001'], (CURRENT_DATE + 45) + TIME '10:00', (CURRENT_DATE + 45) + TIME '12:00',
+                       'DEMO: seminar with projector', 120, NULL, NULL);
+psql:06_transactions.sql:66: ERROR:  BOOKING_CONFLICT: PRJ-001 is already booked or under maintenance between 2027-01-15 10:00:00 and 2027-01-15 12:00:00
+HINT:  Choose another slot; intervals are half-open [start, end).
+CONTEXT:  PL/pgSQL function trg_fn_booking_item_conflict() line 25 at RAISE
+SQL statement "INSERT INTO booking_item(booking_id, resource_id)
+    SELECT p_booking_id, resource_id FROM resource WHERE resource_code = ANY (p_resource_codes) ORDER BY resource_id"
+PL/pgSQL function sp_create_booking(integer,text[],timestamp without time zone,timestamp without time zone,text,integer,integer,text) line 42 at SQL statement
+ROLLBACK;
+ROLLBACK
+SELECT 'SH-01 left free? ' || fn_is_resource_available((SELECT resource_id FROM resource WHERE resource_code='SH-01'),
+                                                       (CURRENT_DATE + 45) + TIME '10:00', (CURRENT_DATE + 45) + TIME '12:00') AS atomicity_check;
+    atomicity_check    
+-----------------------
+ SH-01 left free? true
+(1 row)
+
+#### T5  SAVEPOINT – keep the first booking, undo only the failed step, try an alternative slot
+BEGIN;
+BEGIN
+CALL sp_create_booking(1, ARRAY['IOT-001'], (CURRENT_DATE + 45) + TIME '14:00', (CURRENT_DATE + 45) + TIME '16:00',
+                       'DEMO: IoT experiment part 1', 1, NULL, NULL);
+ p_booking_id | p_status 
+--------------+----------
+          336 | APPROVED
+(1 row)
+
+SAVEPOINT before_second_kit;
+SAVEPOINT
+CALL sp_create_booking(1, ARRAY['IOT-001'], (CURRENT_DATE + 45) + TIME '15:00', (CURRENT_DATE + 45) + TIME '17:00',
+                       'DEMO: IoT experiment part 2', 1, NULL, NULL);
+psql:06_transactions.sql:79: ERROR:  BOOKING_CONFLICT: IOT-001 is already booked or under maintenance between 2027-01-15 15:00:00 and 2027-01-15 17:00:00
+HINT:  Choose another slot; intervals are half-open [start, end).
+CONTEXT:  PL/pgSQL function trg_fn_booking_item_conflict() line 25 at RAISE
+SQL statement "INSERT INTO booking_item(booking_id, resource_id)
+    SELECT p_booking_id, resource_id FROM resource WHERE resource_code = ANY (p_resource_codes) ORDER BY resource_id"
+PL/pgSQL function sp_create_booking(integer,text[],timestamp without time zone,timestamp without time zone,text,integer,integer,text) line 42 at SQL statement
+ROLLBACK TO SAVEPOINT before_second_kit;
+ROLLBACK
+CALL sp_create_booking(1, ARRAY['IOT-002'], (CURRENT_DATE + 45) + TIME '15:00', (CURRENT_DATE + 45) + TIME '17:00',
+                       'DEMO: IoT experiment part 2', 1, NULL, NULL);
+ p_booking_id | p_status 
+--------------+----------
+          338 | APPROVED
+(1 row)
+
+RELEASE SAVEPOINT before_second_kit;
+RELEASE
+COMMIT;
+COMMIT
+SELECT booking_ref, resource_code, start_ts, end_ts, status FROM v_booking_details
+ WHERE purpose LIKE 'DEMO: IoT%' ORDER BY start_ts;
+  booking_ref   | resource_code |      start_ts       |       end_ts        |  status  
+----------------+---------------+---------------------+---------------------+----------
+ BK270115-00336 | IOT-001       | 2027-01-15 14:00:00 | 2027-01-15 16:00:00 | APPROVED
+ BK270115-00338 | IOT-002       | 2027-01-15 15:00:00 | 2027-01-15 17:00:00 | APPROVED
+(2 rows)
+
+#### T6  Cancellation + audit trail (procedure + trigger inside one transaction)
+SELECT booking_id AS b3 FROM booking WHERE purpose = 'DEMO: DBMS lab – section B' 
+BEGIN;
+BEGIN
+CALL sp_cancel_booking(333, 57, 'Merged with section A');
+CALL
+COMMIT;
+COMMIT
+SELECT b.booking_ref, a.old_status, a.new_status, a.changed_by, a.changed_at
+FROM booking_audit a JOIN booking b USING (booking_id) WHERE b.purpose LIKE 'DEMO: DBMS lab%' ORDER BY a.audit_id;
+  booking_ref   | old_status | new_status | changed_by |         changed_at         
+----------------+------------+------------+------------+----------------------------
+ BK270115-00331 |            | PENDING    | postgres   | 2026-12-01 01:44:44.574484
+ BK270115-00331 | PENDING    | APPROVED   | postgres   | 2026-12-01 01:44:44.57754
+ BK270115-00333 |            | PENDING    | postgres   | 2026-12-01 01:44:44.580396
+ BK270115-00333 | PENDING    | CANCELLED  | postgres   | 2026-12-01 01:44:44.592482
+(4 rows)
+
+#### T7  Trigger-driven consistency – opening maintenance auto-cancels clashing bookings
+BEGIN;
+BEGIN
+CALL sp_create_booking(56, ARRAY['RL-AI'], (CURRENT_DATE + 45) + TIME '09:00', (CURRENT_DATE + 45) + TIME '13:00',
+                       'DEMO: AI research group', 10, NULL, NULL);
+ p_booking_id | p_status 
+--------------+----------
+          339 | PENDING
+(1 row)
+
+INSERT INTO maintenance(resource_id, reported_by, assigned_to, issue, start_ts, end_ts, status)
+SELECT resource_id, 56, 81, 'DEMO: emergency UPS failure', (CURRENT_DATE + 45) + TIME '08:00', (CURRENT_DATE + 45) + TIME '18:00', 'OPEN'
+FROM resource WHERE resource_code = 'RL-AI';
+INSERT 0 1
+SELECT resource_code, status FROM resource WHERE resource_code = 'RL-AI';
+ resource_code |      status       
+---------------+-------------------
+ RL-AI         | UNDER_MAINTENANCE
+(1 row)
+
+SELECT booking_ref, status FROM booking WHERE purpose = 'DEMO: AI research group';
+  booking_ref   |  status   
+----------------+-----------
+ BK270115-00339 | CANCELLED
+(1 row)
+
+UPDATE maintenance SET status = 'CLOSED' WHERE issue = 'DEMO: emergency UPS failure';
+UPDATE 1
+SELECT resource_code, status FROM resource WHERE resource_code = 'RL-AI';
+ resource_code | status 
+---------------+--------
+ RL-AI         | ACTIVE
+(1 row)
+
+COMMIT;
+COMMIT
+#### T8  Durability check – everything committed above is visible to a NEW transaction
+SELECT purpose, status FROM booking WHERE purpose LIKE 'DEMO:%' ORDER BY booking_id;
+           purpose           |  status   
+-----------------------------+-----------
+ DEMO: DBMS lab – section A  | APPROVED
+ DEMO: DBMS lab – section B  | CANCELLED
+ DEMO: projector for class   | APPROVED
+ DEMO: IoT experiment part 1 | APPROVED
+ DEMO: IoT experiment part 2 | APPROVED
+ DEMO: AI research group     | CANCELLED
+(6 rows)
+

@@ -1,0 +1,40 @@
+ setval 
+--------
+      8
+(1 row)
+
+ setval 
+--------
+     87
+(1 row)
+
+ setval 
+--------
+      5
+(1 row)
+
+ setval 
+--------
+     23
+(1 row)
+
+ setval 
+--------
+      9
+(1 row)
+
+ setval 
+--------
+     41
+(1 row)
+
+ setval 
+--------
+     28
+(1 row)
+
+ setval 
+--------
+    330
+(1 row)
+

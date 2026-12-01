@@ -1,0 +1,94 @@
+Pager usage is off.
+DELETE FROM booking_audit WHERE booking_id IN (SELECT booking_id FROM booking WHERE purpose LIKE 'CC-DEMO%');
+DELETE 0
+DELETE FROM booking WHERE purpose LIKE 'CC-DEMO%';
+DELETE 0
+SELECT user_id AS fac FROM app_user WHERE user_role = 'FACULTY' ORDER BY user_id LIMIT 1 
+==== PART 1: two users request LAB-306 for overlapping slots at the same moment ====
+BEGIN;
+BEGIN
+SHOW transaction_isolation;
+ transaction_isolation 
+-----------------------
+ read committed
+(1 row)
+
+CALL sp_create_booking(56, ARRAY['LAB-306'], (CURRENT_DATE + 46) + TIME '10:00', (CURRENT_DATE + 46) + TIME '12:00',
+                       'CC-DEMO session A', 30, NULL, NULL);
+ p_booking_id | p_status 
+--------------+----------
+          341 | PENDING
+(1 row)
+
+A: booking inserted, row lock on LAB-306 held. Sleeping 5 s before COMMIT (B is now blocked)...
+SELECT pg_sleep(5);
+ pg_sleep 
+----------
+ 
+(1 row)
+
+COMMIT;
+COMMIT
+A: COMMITTED at
+SELECT clock_timestamp();
+         clock_timestamp          
+----------------------------------
+ 2026-12-01 01:44:49.822645+05:30
+(1 row)
+
+==== PART 2: classic DEADLOCK when two transactions lock rows in opposite order ====
+BEGIN;
+BEGIN
+SELECT resource_code FROM resource WHERE resource_code = 'LAB-306' FOR UPDATE;
+ resource_code 
+---------------
+ LAB-306
+(1 row)
+
+SELECT pg_sleep(3);
+ pg_sleep 
+----------
+ 
+(1 row)
+
+SELECT resource_code FROM resource WHERE resource_code = 'PRJ-002' FOR UPDATE;
+psql:07_concurrency_session_A.sql:33: ERROR:  deadlock detected
+DETAIL:  Process 2954 waits for ShareLock on transaction 7548; blocked by process 2956.
+Process 2956 waits for ShareLock on transaction 7547; blocked by process 2954.
+HINT:  See server log for query details.
+CONTEXT:  while locking tuple (0,23) in relation "resource"
+A: part 2 finished. If "deadlock detected" is printed above, A was the victim; otherwise B was.
+ROLLBACK;
+ROLLBACK
+==== PART 3: same two resources through sp_create_booking – ordered locking, NO deadlock ====
+SELECT pg_sleep(1);
+ pg_sleep 
+----------
+ 
+(1 row)
+
+BEGIN;
+BEGIN
+CALL sp_create_booking(56, ARRAY['LAB-306','PRJ-002'], (CURRENT_DATE + 47) + TIME '09:00', (CURRENT_DATE + 47) + TIME '11:00',
+                       'CC-DEMO ordered A', 30, NULL, NULL);
+ p_booking_id | p_status 
+--------------+----------
+          343 | PENDING
+(1 row)
+
+SELECT pg_sleep(3);
+ pg_sleep 
+----------
+ 
+(1 row)
+
+COMMIT;
+COMMIT
+A: final state of demo bookings
+SELECT booking_ref, purpose, status, start_ts, end_ts FROM booking WHERE purpose LIKE 'CC-DEMO%' ORDER BY booking_id;
+  booking_ref   |      purpose      | status  |      start_ts       |       end_ts        
+----------------+-------------------+---------+---------------------+---------------------
+ BK270116-00341 | CC-DEMO session A | PENDING | 2027-01-16 10:00:00 | 2027-01-16 12:00:00
+ BK270117-00343 | CC-DEMO ordered A | PENDING | 2027-01-17 09:00:00 | 2027-01-17 11:00:00
+(2 rows)
+

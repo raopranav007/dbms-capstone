@@ -1,0 +1,58 @@
+psql:10_test_cases.sql:39: NOTICE:  PASS | TC-01 | Positive | Faculty books LAB-102 10:00-12:00 (procedure succeeds)
+
+psql:10_test_cases.sql:41: NOTICE:  PASS | TC-02 | Positive | Back-to-back booking 12:00-14:00 on LAB-102 is accepted (half-open interval)
+
+psql:10_test_cases.sql:50: NOTICE:  PASS | TC-03 | Positive | Coordinator approves the pending booking -> status APPROVED + approval row
+
+psql:10_test_cases.sql:52: NOTICE:  PASS | TC-04 | Positive | Owner cancels a future booking -> CANCELLED + cancellation row
+
+psql:10_test_cases.sql:54: NOTICE:  PASS | TC-05 | Positive | Availability view lists every non-retired resource exactly once
+
+psql:10_test_cases.sql:56: NOTICE:  PASS | TC-06 | Positive | Student books a projector (student-bookable, auto-approved)
+
+psql:10_test_cases.sql:60: NOTICE:  PASS | TC-07 | Negative | Overlapping request LAB-102 11:00-13:00 is rejected (BR1) → rejected: BOOKING_CONFLICT: LAB-102 is already booked or under maintenance between 2027-01
+
+psql:10_test_cases.sql:62: NOTICE:  PASS | TC-08 | Negative | Booking in the past is rejected → rejected: Cannot create a booking in the past (2026-11-30 10:00:00).
+
+psql:10_test_cases.sql:64: NOTICE:  PASS | TC-09 | Negative | Student cannot book a computer lab (BR4) → rejected: Students are not allowed to book LAB-101
+
+psql:10_test_cases.sql:66: NOTICE:  PASS | TC-10 | Negative | Retired equipment EQP-SPEC cannot be booked → rejected: Resource EQP-SPEC is retired and cannot be booked
+
+psql:10_test_cases.sql:68: NOTICE:  PASS | TC-11 | Negative | Projector booked for 6 h exceeds 4 h type limit (BR3) → rejected: Booking of PRJ-006 exceeds the 4 hour limit for this resource type
+
+psql:10_test_cases.sql:70: NOTICE:  PASS | TC-12 | Negative | A faculty member (not coordinator) cannot approve (BR7) → rejected: User 56 is not allowed to approve bookings
+
+psql:10_test_cases.sql:72: NOTICE:  PASS | TC-13 | Negative | An already-APPROVED booking cannot be decided again → rejected: Booking 345 is already APPROVED – only PENDING bookings can be decided
+
+psql:10_test_cases.sql:74: NOTICE:  PASS | TC-14 | Negative | Inactive user cannot create a booking → rejected: User 4 does not exist or is inactive
+
+psql:10_test_cases.sql:76: NOTICE:  PASS | TC-15 | Negative | LAB-401 (open maintenance) cannot be booked (BR2) → rejected: BOOKING_CONFLICT: LAB-401 is already booked or under maintenance between 2027-01
+
+psql:10_test_cases.sql:80: NOTICE:  PASS | TC-16 | Integrity | Duplicate resource_code violates UNIQUE → rejected: duplicate key value violates unique constraint "resource_resource_code_key"
+
+psql:10_test_cases.sql:82: NOTICE:  PASS | TC-17 | Integrity | Booking for non-existent user violates FOREIGN KEY → rejected: insert or update on table "booking" violates foreign key constraint "booking_use
+
+psql:10_test_cases.sql:84: NOTICE:  PASS | TC-18 | Integrity | end_ts before start_ts violates CHECK chk_booking_interval → rejected: new row for relation "booking" violates check constraint "chk_booking_interval"
+
+psql:10_test_cases.sql:86: NOTICE:  PASS | TC-19 | Integrity | Invalid e-mail format violates CHECK → rejected: new row for relation "app_user" violates check constraint "app_user_email_check"
+
+psql:10_test_cases.sql:88: NOTICE:  PASS | TC-20 | Integrity | Unknown booking status violates CHECK → rejected: new row for relation "booking" violates check constraint "booking_status_check"
+
+psql:10_test_cases.sql:90: NOTICE:  PASS | TC-21 | Integrity | Deleting a department that still has users is RESTRICTed → rejected: update or delete on table "department" violates foreign key constraint "app_user
+
+psql:10_test_cases.sql:92: NOTICE:  PASS | TC-22 | Integrity | Usage log for a resource that is not part of the booking violates composite FK → rejected: insert or update on table "usage_log" violates foreign key constraint "fk_usage_
+
+psql:10_test_cases.sql:107: NOTICE:  PASS | TC-23 | Transaction | Multi-resource booking with one clashing item leaves NO partial rows (atomicity)
+
+psql:10_test_cases.sql:109: NOTICE:  PASS | TC-24 | Transaction | Status change APPROVED->CANCELLED is written to booking_audit by trigger
+
+psql:10_test_cases.sql:113: NOTICE:  PASS | TC-25 | Transaction | Opening maintenance on LAB-102 auto-cancels the clashing TEST lab booking (trigger)
+
+psql:10_test_cases.sql:116: NOTICE:  PASS | TC-26 | Transaction | ... and the booking is now CANCELLED with a cancellation record
+
+psql:10_test_cases.sql:118: NOTICE:  PASS | TC-27 | Transaction | SAVEPOINT semantics: failed inner block does not undo earlier work in the same transaction
+
+psql:10_test_cases.sql:141: NOTICE:  PASS | TC-28 | Concurrency | A 2nd session cannot lock/book PRJ-007 while session 1 holds it (waits, then lock_timeout)
+
+psql:10_test_cases.sql:146: NOTICE:  PASS | TC-29 | Concurrency | Self-join finds zero overlapping active bookings in the whole database
+

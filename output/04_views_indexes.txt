@@ -1,0 +1,26 @@
+---- EXPLAIN before indexes ----
+                                                                       QUERY PLAN                                                                       
+--------------------------------------------------------------------------------------------------------------------------------------------------------
+ Hash Join
+   Hash Cond: (b.booking_id = bi.booking_id)
+   ->  Seq Scan on booking b
+         Filter: (((status)::text = ANY ('{PENDING,APPROVED,COMPLETED}'::text[])) AND (now() < end_ts) AND (start_ts < (now() + '02:00:00'::interval)))
+   ->  Hash
+         ->  Seq Scan on booking_item bi
+               Filter: (resource_id = 4)
+(7 rows)
+
+---- EXPLAIN after indexes ----
+                                                                       QUERY PLAN                                                                       
+--------------------------------------------------------------------------------------------------------------------------------------------------------
+ Hash Join
+   Hash Cond: (b.booking_id = bi.booking_id)
+   ->  Seq Scan on booking b
+         Filter: (((status)::text = ANY ('{PENDING,APPROVED,COMPLETED}'::text[])) AND (now() < end_ts) AND (start_ts < (now() + '02:00:00'::interval)))
+   ->  Hash
+         ->  Bitmap Heap Scan on booking_item bi
+               Recheck Cond: (resource_id = 4)
+               ->  Bitmap Index Scan on idx_booking_item_resource
+                     Index Cond: (resource_id = 4)
+(9 rows)
+

@@ -1,0 +1,75 @@
+Pager usage is off.
+SELECT user_id AS fac2 FROM app_user WHERE user_role = 'FACULTY' ORDER BY user_id OFFSET 1 LIMIT 1 
+==== PART 1 ====
+BEGIN;
+BEGIN
+SELECT clock_timestamp() AS b_started_waiting;
+        b_started_waiting         
+----------------------------------
+ 2026-12-01 01:44:45.814871+05:30
+(1 row)
+
+CALL sp_create_booking(57, ARRAY['LAB-306'], (CURRENT_DATE + 46) + TIME '11:00', (CURRENT_DATE + 46) + TIME '13:00',
+                       'CC-DEMO session B', 25, NULL, NULL);
+psql:07_concurrency_session_B.sql:12: ERROR:  BOOKING_CONFLICT: LAB-306 is already booked or under maintenance between 2027-01-16 11:00:00 and 2027-01-16 13:00:00
+HINT:  Choose another slot; intervals are half-open [start, end).
+CONTEXT:  PL/pgSQL function trg_fn_booking_item_conflict() line 25 at RAISE
+SQL statement "INSERT INTO booking_item(booking_id, resource_id)
+    SELECT p_booking_id, resource_id FROM resource WHERE resource_code = ANY (p_resource_codes) ORDER BY resource_id"
+PL/pgSQL function sp_create_booking(integer,text[],timestamp without time zone,timestamp without time zone,text,integer,integer,text) line 42 at SQL statement
+ROLLBACK;
+ROLLBACK
+SELECT clock_timestamp() AS b_finished;
+            b_finished            
+----------------------------------
+ 2026-12-01 01:44:49.827067+05:30
+(1 row)
+
+==== PART 2 ====
+SELECT pg_sleep(0.5);
+ pg_sleep 
+----------
+ 
+(1 row)
+
+BEGIN;
+BEGIN
+SELECT resource_code FROM resource WHERE resource_code = 'PRJ-002' FOR UPDATE;
+ resource_code 
+---------------
+ PRJ-002
+(1 row)
+
+SELECT pg_sleep(3);
+ pg_sleep 
+----------
+ 
+(1 row)
+
+SELECT resource_code FROM resource WHERE resource_code = 'LAB-306' FOR UPDATE;
+ resource_code 
+---------------
+ LAB-306
+(1 row)
+
+ROLLBACK;
+ROLLBACK
+==== PART 3 ====
+SELECT pg_sleep(2);
+ pg_sleep 
+----------
+ 
+(1 row)
+
+BEGIN;
+BEGIN
+CALL sp_create_booking(57, ARRAY['PRJ-002','LAB-306'], (CURRENT_DATE + 47) + TIME '10:00', (CURRENT_DATE + 47) + TIME '12:00',
+                       'CC-DEMO ordered B', 25, NULL, NULL);
+psql:07_concurrency_session_B.sql:35: ERROR:  BOOKING_CONFLICT: LAB-306 is already booked or under maintenance between 2027-01-17 10:00:00 and 2027-01-17 12:00:00
+HINT:  Choose another slot; intervals are half-open [start, end).
+CONTEXT:  PL/pgSQL function trg_fn_booking_item_conflict() line 25 at RAISE
+SQL statement "INSERT INTO booking_item(booking_id, resource_id)
+    SELECT p_booking_id, resource_id FROM resource WHERE resource_code = ANY (p_resource_codes) ORDER BY resource_id"
+PL/pgSQL function sp_create_booking(integer,text[],timestamp without time zone,timestamp without time zone,text,integer,integer,text) line 42 at SQL statement
+ROLLBACK;
+ROLLBACK

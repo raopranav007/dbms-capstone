@@ -1,0 +1,685 @@
+Pager usage is off.
+Null display is "—".
+== Q1  Resources AVAILABLE for a requested interval (tomorrow 10:00-12:00), with type & location
+SELECT r.resource_code, r.resource_name, t.type_name, l.room_code, r.capacity
+FROM resource r
+JOIN resource_type t ON t.type_id = r.type_id
+JOIN location l      ON l.location_id = r.location_id
+WHERE r.status = 'ACTIVE'
+  AND NOT EXISTS (SELECT 1 FROM booking_item bi JOIN booking b ON b.booking_id = bi.booking_id
+                   WHERE bi.resource_id = r.resource_id
+                     AND b.status IN ('PENDING','APPROVED')
+                     AND b.start_ts < (CURRENT_DATE + 1) + TIME '12:00'
+                     AND (CURRENT_DATE + 1) + TIME '10:00' < b.end_ts)
+ORDER BY t.type_name, r.resource_code;
+ resource_code |          resource_name          |     type_name      | room_code | capacity 
+---------------+---------------------------------+--------------------+-----------+----------
+ 3DP-001       | Creality K1 3D Printer #1       | 3D Printer         | RL-ROB    |        1
+ 3DP-003       | Creality K1 3D Printer #3       | 3D Printer         | RL-ROB    |        1
+ AUD-1         | Main Auditorium AUD-1           | Auditorium         | AUD-1     |      400
+ LAB-101       | Computer Lab LAB-101            | Computer Lab       | LAB-101   |       60
+ LAB-102       | Computer Lab LAB-102            | Computer Lab       | LAB-102   |       60
+ LAB-201       | Computer Lab LAB-201            | Computer Lab       | LAB-201   |       40
+ LAB-305       | Computer Lab LAB-305            | Computer Lab       | LAB-305   |       45
+ LAB-306       | Computer Lab LAB-306            | Computer Lab       | LAB-306   |       45
+ LAB-CYB1      | Computer Lab LAB-CYB1           | Computer Lab       | LAB-CYB1  |       40
+ LAB-DS1       | Computer Lab LAB-DS1            | Computer Lab       | LAB-DS1   |       50
+ LAB-ECE1      | Computer Lab LAB-ECE1           | Computer Lab       | LAB-ECE1  |       40
+ IOT-001       | Raspberry Pi 5 IoT Kit #1       | IoT Kit            | RL-IOT    |        1
+ IOT-002       | Raspberry Pi 5 IoT Kit #2       | IoT Kit            | RL-IOT    |        1
+ IOT-003       | Raspberry Pi 5 IoT Kit #3       | IoT Kit            | RL-IOT    |        1
+ IOT-004       | Raspberry Pi 5 IoT Kit #4       | IoT Kit            | RL-IOT    |        1
+ IOT-005       | Raspberry Pi 5 IoT Kit #5       | IoT Kit            | RL-IOT    |        1
+ IOT-006       | Raspberry Pi 5 IoT Kit #6       | IoT Kit            | RL-IOT    |        1
+ PRJ-001       | Epson EB-X51 Projector #1       | Projector          | ST-01     |        1
+ PRJ-002       | Epson EB-X51 Projector #2       | Projector          | ST-01     |        1
+ PRJ-003       | Epson EB-X51 Projector #3       | Projector          | ST-01     |        1
+ PRJ-004       | Epson EB-X51 Projector #4       | Projector          | ST-01     |        1
+ PRJ-005       | Epson EB-X51 Projector #5       | Projector          | ST-01     |        1
+ PRJ-006       | Epson EB-X51 Projector #6       | Projector          | ST-01     |        1
+ PRJ-008       | Epson EB-X51 Projector #8       | Projector          | ST-01     |        1
+ EQP-GPU1      | NVIDIA DGX Workstation          | Research Equipment | RL-AI     |        4
+ EQP-OSC1      | Keysight DSOX1204G Oscilloscope | Research Equipment | RL-VLSI   |        1
+ RL-AI         | Research Lab RL-AI              | Research Lab       | RL-AI     |       25
+ RL-IOT        | Research Lab RL-IOT             | Research Lab       | RL-IOT    |       25
+ RL-ROB        | Research Lab RL-ROB             | Research Lab       | RL-ROB    |       20
+ RL-VLSI       | Research Lab RL-VLSI            | Research Lab       | RL-VLSI   |       20
+ SH-02         | Seminar Hall SH-02              | Seminar Hall       | SH-02     |      120
+ SH-03         | Seminar Hall SH-03              | Seminar Hall       | SH-03     |      100
+ SC-210        | Smart Classroom SC-210          | Smart Classroom    | SC-210    |       70
+ SC-211        | Smart Classroom SC-211          | Smart Classroom    | SC-211    |       70
+ SC-310        | Smart Classroom SC-310          | Smart Classroom    | SC-310    |       80
+ SC-311        | Smart Classroom SC-311          | Smart Classroom    | SC-311    |       80
+(36 rows)
+
+== Q2  Same question using the function fn_is_resource_available (computer labs with >= 40 seats)
+SELECT r.resource_code, r.capacity
+FROM resource r JOIN resource_type t USING (type_id)
+WHERE t.type_name = 'Computer Lab' AND r.capacity >= 40
+  AND fn_is_resource_available(r.resource_id, (CURRENT_DATE + 1) + TIME '10:00', (CURRENT_DATE + 1) + TIME '12:00');
+ resource_code | capacity 
+---------------+----------
+ LAB-101       |       60
+ LAB-102       |       60
+ LAB-201       |       40
+ LAB-305       |       45
+ LAB-306       |       45
+ LAB-ECE1      |       40
+ LAB-DS1       |       50
+ LAB-CYB1      |       40
+(8 rows)
+
+== Q3  SELF-JOIN: detect any overlapping active bookings on the same resource (should return 0 rows)
+SELECT r.resource_code, a.booking_ref AS booking_a, b.booking_ref AS booking_b,
+       a.start_ts AS a_start, a.end_ts AS a_end, b.start_ts AS b_start, b.end_ts AS b_end
+FROM booking_item ia
+JOIN booking_item ib ON ib.resource_id = ia.resource_id AND ib.booking_id > ia.booking_id
+JOIN booking a ON a.booking_id = ia.booking_id
+JOIN booking b ON b.booking_id = ib.booking_id
+JOIN resource r ON r.resource_id = ia.resource_id
+WHERE a.status IN ('PENDING','APPROVED','COMPLETED') AND b.status IN ('PENDING','APPROVED','COMPLETED')
+  AND a.start_ts < b.end_ts AND b.start_ts < a.end_ts;
+ resource_code | booking_a | booking_b | a_start | a_end | b_start | b_end 
+---------------+-----------+-----------+---------+-------+---------+-------
+(0 rows)
+
+== Q4  SELF-JOIN: back-to-back bookings (one ends exactly when the next begins) – allowed by half-open intervals
+SELECT r.resource_code, a.booking_ref, a.end_ts AS ends, b.booking_ref AS next_ref, b.start_ts AS starts
+FROM booking_item ia JOIN booking a ON a.booking_id = ia.booking_id
+JOIN booking_item ib ON ib.resource_id = ia.resource_id
+JOIN booking b ON b.booking_id = ib.booking_id AND b.start_ts = a.end_ts
+JOIN resource r ON r.resource_id = ia.resource_id
+WHERE a.status <> 'CANCELLED' AND b.status <> 'CANCELLED'
+ORDER BY a.end_ts LIMIT 10;
+ resource_code |  booking_ref   |        ends         |    next_ref    |       starts        
+---------------+----------------+---------------------+----------------+---------------------
+ RL-VLSI       | BK260923-00264 | 2026-09-23 13:00:00 | BK260923-00176 | 2026-09-23 13:00:00
+ SH-02         | BK261120-00241 | 2026-11-20 17:00:00 | BK261120-00090 | 2026-11-20 17:00:00
+ PRJ-005       | BK261122-00041 | 2026-11-22 11:00:00 | BK261122-00144 | 2026-11-22 11:00:00
+ IOT-002       | BK261201-00055 | 2026-12-01 13:00:00 | BK261201-00091 | 2026-12-01 13:00:00
+(4 rows)
+
+== Q5  WINDOW: rank resources by booked hours in the last 90 days (RANK vs DENSE_RANK vs ROW_NUMBER)
+WITH hrs AS (
+  SELECT r.resource_code, t.type_name,
+         ROUND(SUM(EXTRACT(EPOCH FROM b.end_ts - b.start_ts)) / 3600, 1) AS booked_hours
+  FROM resource r JOIN resource_type t USING (type_id)
+  JOIN booking_item bi ON bi.resource_id = r.resource_id
+  JOIN booking b ON b.booking_id = bi.booking_id
+  WHERE b.status IN ('APPROVED','COMPLETED') AND b.start_ts >= CURRENT_DATE - 90 AND b.start_ts < CURRENT_DATE
+  GROUP BY r.resource_code, t.type_name)
+SELECT resource_code, type_name, booked_hours,
+       RANK()       OVER (ORDER BY booked_hours DESC)                     AS overall_rank,
+       DENSE_RANK() OVER (ORDER BY booked_hours DESC)                     AS dense_rank,
+       ROW_NUMBER() OVER (PARTITION BY type_name ORDER BY booked_hours DESC) AS rank_within_type,
+       NTILE(4)     OVER (ORDER BY booked_hours DESC)                     AS utilisation_quartile
+FROM hrs ORDER BY overall_rank LIMIT 20;
+ resource_code |     type_name      | booked_hours | overall_rank | dense_rank | rank_within_type | utilisation_quartile 
+---------------+--------------------+--------------+--------------+------------+------------------+----------------------
+ RL-IOT        | Research Lab       |         29.0 |            1 |          1 |                1 |                    1
+ IOT-006       | IoT Kit            |         27.0 |            2 |          2 |                1 |                    1
+ RL-VLSI       | Research Lab       |         24.0 |            3 |          3 |                2 |                    1
+ SH-02         | Seminar Hall       |         22.0 |            4 |          4 |                1 |                    1
+ IOT-001       | IoT Kit            |         18.0 |            5 |          5 |                2 |                    1
+ PRJ-005       | Projector          |         17.0 |            6 |          6 |                2 |                    1
+ SH-01         | Seminar Hall       |         17.0 |            6 |          6 |                2 |                    1
+ PRJ-001       | Projector          |         17.0 |            6 |          6 |                1 |                    1
+ RL-ROB        | Research Lab       |         16.0 |            9 |          7 |                3 |                    1
+ EQP-GPU1      | Research Equipment |         16.0 |            9 |          7 |                1 |                    1
+ LAB-401       | Computer Lab       |         14.0 |           11 |          8 |                2 |                    2
+ SC-311        | Smart Classroom    |         14.0 |           11 |          8 |                1 |                    2
+ LAB-ECE1      | Computer Lab       |         14.0 |           11 |          8 |                1 |                    2
+ SH-03         | Seminar Hall       |         14.0 |           11 |          8 |                3 |                    2
+ RL-AI         | Research Lab       |         14.0 |           11 |          8 |                4 |                    2
+ IOT-005       | IoT Kit            |         14.0 |           11 |          8 |                3 |                    2
+ LAB-306       | Computer Lab       |         13.0 |           17 |          9 |                3 |                    2
+ SC-211        | Smart Classroom    |         12.0 |           18 |         10 |                2 |                    2
+ PRJ-002       | Projector          |         12.0 |           18 |         10 |                4 |                    2
+ PRJ-003       | Projector          |         12.0 |           18 |         10 |                3 |                    2
+(20 rows)
+
+== Q6  CTE: monthly utilisation per resource type (last 4 months) with month-over-month change (LAG)
+WITH monthly AS (
+  SELECT date_trunc('month', b.start_ts)::date AS month, t.type_name,
+         SUM(EXTRACT(EPOCH FROM b.end_ts - b.start_ts)) / 3600 AS hours
+  FROM booking b JOIN booking_item bi USING (booking_id)
+  JOIN resource r USING (resource_id) JOIN resource_type t USING (type_id)
+  WHERE b.status IN ('APPROVED','COMPLETED') AND b.start_ts >= date_trunc('month', CURRENT_DATE) - INTERVAL '4 months'
+  GROUP BY 1, 2)
+SELECT month, type_name, ROUND(hours, 1) AS booked_hours,
+       ROUND(hours - LAG(hours) OVER (PARTITION BY type_name ORDER BY month), 1) AS change_vs_prev_month
+FROM monthly ORDER BY type_name, month;
+   month    |     type_name      | booked_hours | change_vs_prev_month 
+------------+--------------------+--------------+----------------------
+ 2026-08-01 | 3D Printer         |         15.0 |                    —
+ 2026-09-01 | 3D Printer         |         16.0 |                  1.0
+ 2026-10-01 | 3D Printer         |         12.0 |                 -4.0
+ 2026-12-01 | 3D Printer         |          3.0 |                 -9.0
+ 2026-08-01 | Auditorium         |          7.0 |                    —
+ 2026-09-01 | Auditorium         |          1.0 |                 -6.0
+ 2026-12-01 | Auditorium         |          2.0 |                  1.0
+ 2026-08-01 | Computer Lab       |         28.0 |                    —
+ 2026-09-01 | Computer Lab       |         30.0 |                  2.0
+ 2026-10-01 | Computer Lab       |         29.0 |                 -1.0
+ 2026-11-01 | Computer Lab       |         22.0 |                 -7.0
+ 2026-12-01 | Computer Lab       |          8.0 |                -14.0
+ 2026-08-01 | IoT Kit            |         19.0 |                    —
+ 2026-09-01 | IoT Kit            |         14.0 |                 -5.0
+ 2026-10-01 | IoT Kit            |         44.0 |                 30.0
+ 2026-11-01 | IoT Kit            |         34.0 |                -10.0
+ 2026-12-01 | IoT Kit            |         26.0 |                 -8.0
+ 2026-08-01 | Projector          |         34.0 |                    —
+ 2026-09-01 | Projector          |         31.0 |                 -3.0
+ 2026-10-01 | Projector          |         35.0 |                  4.0
+ 2026-11-01 | Projector          |         28.0 |                 -7.0
+ 2026-12-01 | Projector          |         21.0 |                 -7.0
+ 2026-08-01 | Research Equipment |          5.0 |                    —
+ 2026-09-01 | Research Equipment |         16.0 |                 11.0
+ 2026-10-01 | Research Equipment |          3.0 |                -13.0
+ 2026-11-01 | Research Equipment |          7.0 |                  4.0
+ 2026-12-01 | Research Equipment |         11.0 |                  4.0
+ 2026-08-01 | Research Lab       |         18.0 |                    —
+ 2026-09-01 | Research Lab       |         20.0 |                  2.0
+ 2026-10-01 | Research Lab       |         40.0 |                 20.0
+ 2026-11-01 | Research Lab       |         25.0 |                -15.0
+ 2026-12-01 | Research Lab       |         24.0 |                 -1.0
+ 2026-08-01 | Seminar Hall       |          2.0 |                    —
+ 2026-09-01 | Seminar Hall       |         18.0 |                 16.0
+ 2026-10-01 | Seminar Hall       |         27.0 |                  9.0
+ 2026-11-01 | Seminar Hall       |          8.0 |                -19.0
+ 2026-12-01 | Seminar Hall       |          8.0 |                  0.0
+ 2026-08-01 | Smart Classroom    |         12.0 |                    —
+ 2026-09-01 | Smart Classroom    |         17.0 |                  5.0
+ 2026-10-01 | Smart Classroom    |         14.0 |                 -3.0
+ 2026-11-01 | Smart Classroom    |         10.0 |                 -4.0
+ 2026-12-01 | Smart Classroom    |         10.0 |                  0.0
+(42 rows)
+
+== Q7  Departments whose booked hours are ABOVE the institutional average (CTE + subquery in HAVING)
+WITH dept_hours AS (
+  SELECT d.dept_code, d.dept_name, SUM(EXTRACT(EPOCH FROM b.end_ts - b.start_ts)) / 3600 AS hours
+  FROM department d JOIN app_user u ON u.dept_id = d.dept_id
+  JOIN booking b ON b.user_id = u.user_id
+  WHERE b.status IN ('APPROVED','COMPLETED')
+  GROUP BY d.dept_code, d.dept_name)
+SELECT dept_code, dept_name, ROUND(hours, 1) AS booked_hours,
+       ROUND((SELECT AVG(hours) FROM dept_hours), 1) AS institutional_avg
+FROM dept_hours
+WHERE hours > (SELECT AVG(hours) FROM dept_hours)
+ORDER BY hours DESC;
+ dept_code |           dept_name            | booked_hours | institutional_avg 
+-----------+--------------------------------+--------------+-------------------
+ CE        | Civil Engineering              |        162.0 |             100.9
+ CYB       | Cyber Security                 |        153.0 |             100.9
+ ECE       | Electronics & Communication    |        115.0 |             100.9
+ CSE       | Computer Science & Engineering |        106.0 |             100.9
+(4 rows)
+
+== Q8  CORRELATED subquery: each user's longest booking (users with >= 3 bookings)
+SELECT u.univ_id, u.full_name, b.booking_ref, b.end_ts - b.start_ts AS duration
+FROM app_user u JOIN booking b ON b.user_id = u.user_id
+WHERE (b.end_ts - b.start_ts) = (SELECT MAX(b2.end_ts - b2.start_ts) FROM booking b2 WHERE b2.user_id = u.user_id)
+  AND (SELECT count(*) FROM booking b3 WHERE b3.user_id = u.user_id) >= 3
+ORDER BY duration DESC, u.univ_id LIMIT 15;
+ univ_id |    full_name    |  booking_ref   | duration 
+---------+-----------------+----------------+----------
+ F0060   | Meera Mishra    | BK261005-00174 | 08:00:00
+ F0063   | Vihaan Menon    | BK261231-00234 | 08:00:00
+ F0065   | Vihaan Nair     | BK261106-00119 | 08:00:00
+ F0066   | Saanvi Verma    | BK261013-00182 | 08:00:00
+ C0074   | Karan Rao       | BK260929-00122 | 07:00:00
+ F0056   | Siya Bhat       | BK260909-00004 | 07:00:00
+ F0070   | Ishaan Agarwal  | BK260807-00044 | 07:00:00
+ C0075   | Prisha Malhotra | BK261219-00324 | 06:00:00
+ F0058   | Saanvi Kumar    | BK261024-00002 | 06:00:00
+ F0067   | Atharv Bose     | BK261115-00106 | 06:00:00
+ F0069   | Jiya Nair       | BK261027-00017 | 06:00:00
+ S240044 | Aarav Sharma    | BK260827-00325 | 06:00:00
+ C0077   | Navya Yadav     | BK260821-00049 | 05:00:00
+ F0057   | Dev Bhat        | BK260804-00270 | 05:00:00
+ C0073   | Sai Kulkarni    | BK260813-00093 | 04:00:00
+(15 rows)
+
+== Q9  SET OPERATION – INTERSECT: resources that were requested AND approved in the last 60 days
+SELECT r.resource_code FROM booking b JOIN booking_item bi USING (booking_id) JOIN resource r USING (resource_id)
+ WHERE b.created_at >= CURRENT_DATE - 60
+INTERSECT
+SELECT r.resource_code FROM booking b JOIN booking_item bi USING (booking_id) JOIN resource r USING (resource_id)
+ WHERE b.status IN ('APPROVED','COMPLETED') AND b.created_at >= CURRENT_DATE - 60
+ORDER BY 1;
+ resource_code 
+---------------
+ 3DP-001
+ 3DP-002
+ 3DP-003
+ AUD-1
+ EQP-GPU1
+ EQP-OSC1
+ IOT-001
+ IOT-002
+ IOT-003
+ IOT-004
+ IOT-005
+ IOT-006
+ LAB-101
+ LAB-102
+ LAB-201
+ LAB-306
+ LAB-401
+ LAB-DS1
+ LAB-ECE1
+ PRJ-001
+ PRJ-002
+ PRJ-003
+ PRJ-005
+ PRJ-006
+ PRJ-007
+ PRJ-008
+ RL-AI
+ RL-IOT
+ RL-ROB
+ RL-VLSI
+ SC-210
+ SC-211
+ SC-310
+ SC-311
+ SH-01
+ SH-02
+ SH-03
+(37 rows)
+
+== Q10 SET OPERATION – EXCEPT: resources requested in the last 60 days but NEVER approved in that window
+SELECT r.resource_code FROM booking b JOIN booking_item bi USING (booking_id) JOIN resource r USING (resource_id)
+ WHERE b.created_at >= CURRENT_DATE - 60
+EXCEPT
+SELECT r.resource_code FROM booking b JOIN booking_item bi USING (booking_id) JOIN resource r USING (resource_id)
+ WHERE b.status IN ('APPROVED','COMPLETED') AND b.created_at >= CURRENT_DATE - 60;
+ resource_code 
+---------------
+ LAB-305
+ LAB-CYB1
+ PRJ-004
+(3 rows)
+
+== Q11 SET OPERATION – UNION: every user who interacted with the system this month (booked OR approved OR reported maintenance)
+SELECT u.univ_id, u.full_name, 'BOOKED' AS activity FROM app_user u JOIN booking b ON b.user_id = u.user_id
+ WHERE b.created_at >= date_trunc('month', CURRENT_DATE)
+UNION
+SELECT u.univ_id, u.full_name, 'APPROVED' FROM app_user u JOIN approval a ON a.approver_id = u.user_id
+ WHERE a.decided_at >= date_trunc('month', CURRENT_DATE)
+UNION
+SELECT u.univ_id, u.full_name, 'REPORTED_FAULT' FROM app_user u JOIN maintenance m ON m.reported_by = u.user_id
+ WHERE m.start_ts >= date_trunc('month', CURRENT_DATE)
+ORDER BY 3, 1;
+ univ_id |    full_name    | activity 
+---------+-----------------+----------
+ C0072   | Shaurya Desai   | APPROVED
+ C0073   | Sai Kulkarni    | APPROVED
+ C0074   | Karan Rao       | APPROVED
+ C0075   | Prisha Malhotra | APPROVED
+ C0076   | Aarav Iyer      | APPROVED
+ C0077   | Navya Yadav     | APPROVED
+ C0072   | Shaurya Desai   | BOOKED
+ C0073   | Sai Kulkarni    | BOOKED
+ C0074   | Karan Rao       | BOOKED
+ C0075   | Prisha Malhotra | BOOKED
+ C0076   | Aarav Iyer      | BOOKED
+ C0077   | Navya Yadav     | BOOKED
+ F0056   | Siya Bhat       | BOOKED
+ F0057   | Dev Bhat        | BOOKED
+ F0058   | Saanvi Kumar    | BOOKED
+ F0059   | Om Mehta        | BOOKED
+ F0060   | Meera Mishra    | BOOKED
+ F0062   | Meera Pandey    | BOOKED
+ F0063   | Vihaan Menon    | BOOKED
+ F0065   | Vihaan Nair     | BOOKED
+ F0066   | Saanvi Verma    | BOOKED
+ F0067   | Atharv Bose     | BOOKED
+ F0068   | Aarav Malhotra  | BOOKED
+ F0070   | Ishaan Agarwal  | BOOKED
+ S240001 | Rudra Thakur    | BOOKED
+ S240005 | Avni Yadav      | BOOKED
+ S240008 | Rahul Reddy     | BOOKED
+ S240012 | Navya Chauhan   | BOOKED
+ S240020 | Nidhi Kumar     | BOOKED
+ S240022 | Sneha Bhat      | BOOKED
+ S240025 | Meera Thakur    | BOOKED
+ S240028 | Nikhil Pillai   | BOOKED
+ S240032 | Krishna Bhat    | BOOKED
+ S240033 | Tanish Bose     | BOOKED
+ S240034 | Kavya Ghosh     | BOOKED
+ S240042 | Isha Ghosh      | BOOKED
+ S240047 | Myra Yadav      | BOOKED
+ S240053 | Arjun Reddy     | BOOKED
+ S240055 | Kavya Thakur    | BOOKED
+(39 rows)
+
+== Q12 LEFT JOIN: resources that have NEVER been booked
+SELECT r.resource_code, r.resource_name, r.status
+FROM resource r LEFT JOIN booking_item bi ON bi.resource_id = r.resource_id
+WHERE bi.booking_id IS NULL;
+ resource_code |      resource_name      | status  
+---------------+-------------------------+---------
+ EQP-SPEC      | Spectrum Analyzer (old) | RETIRED
+(1 row)
+
+== Q13 RIGHT JOIN: every location with the number of resources it hosts (including empty store rooms)
+SELECT l.room_code, l.location_type, count(r.resource_id) AS resources
+FROM resource r RIGHT JOIN location l ON l.location_id = r.location_id
+GROUP BY l.room_code, l.location_type ORDER BY resources, l.room_code;
+ room_code |  location_type  | resources 
+-----------+-----------------+-----------
+ ST-02     | STORE_ROOM      |         0
+ AUD-1     | AUDITORIUM      |         1
+ LAB-101   | COMPUTER_LAB    |         1
+ LAB-102   | COMPUTER_LAB    |         1
+ LAB-201   | COMPUTER_LAB    |         1
+ LAB-305   | COMPUTER_LAB    |         1
+ LAB-306   | COMPUTER_LAB    |         1
+ LAB-401   | COMPUTER_LAB    |         1
+ LAB-CYB1  | COMPUTER_LAB    |         1
+ LAB-DS1   | COMPUTER_LAB    |         1
+ LAB-ECE1  | COMPUTER_LAB    |         1
+ SC-210    | SMART_CLASSROOM |         1
+ SC-211    | SMART_CLASSROOM |         1
+ SC-310    | SMART_CLASSROOM |         1
+ SC-311    | SMART_CLASSROOM |         1
+ SH-01     | SEMINAR_HALL    |         1
+ SH-02     | SEMINAR_HALL    |         1
+ SH-03     | SEMINAR_HALL    |         1
+ RL-AI     | RESEARCH_LAB    |         2
+ RL-VLSI   | RESEARCH_LAB    |         3
+ RL-ROB    | RESEARCH_LAB    |         4
+ RL-IOT    | RESEARCH_LAB    |         7
+ ST-01     | STORE_ROOM      |         8
+(23 rows)
+
+== Q14 FULL OUTER JOIN: approved bookings vs actual usage – find no-shows and unbooked usage
+SELECT b.booking_ref, b.start_ts, u.check_in,
+       CASE WHEN u.usage_id IS NULL THEN 'NO-SHOW' WHEN b.booking_id IS NULL THEN 'USAGE WITHOUT BOOKING' ELSE 'OK' END AS outcome
+FROM (SELECT * FROM booking WHERE status IN ('APPROVED','COMPLETED') AND end_ts < now()) b
+FULL OUTER JOIN usage_log u ON u.booking_id = b.booking_id
+WHERE u.usage_id IS NULL OR b.booking_id IS NULL
+ORDER BY b.start_ts DESC NULLS LAST LIMIT 15;
+  booking_ref   |      start_ts       | check_in | outcome 
+----------------+---------------------+----------+---------
+ BK261124-00143 | 2026-11-24 18:00:00 | —        | NO-SHOW
+ BK261122-00144 | 2026-11-22 11:00:00 | —        | NO-SHOW
+ BK261122-00276 | 2026-11-22 10:00:00 | —        | NO-SHOW
+ BK261120-00115 | 2026-11-20 12:00:00 | —        | NO-SHOW
+ BK261107-00239 | 2026-11-07 17:00:00 | —        | NO-SHOW
+ BK261031-00249 | 2026-10-31 13:00:00 | —        | NO-SHOW
+ BK261028-00220 | 2026-10-28 14:00:00 | —        | NO-SHOW
+ BK261027-00017 | 2026-10-27 08:00:00 | —        | NO-SHOW
+ BK261025-00062 | 2026-10-25 09:00:00 | —        | NO-SHOW
+ BK261017-00109 | 2026-10-17 10:00:00 | —        | NO-SHOW
+ BK261016-00154 | 2026-10-16 10:00:00 | —        | NO-SHOW
+ BK261013-00314 | 2026-10-13 15:00:00 | —        | NO-SHOW
+ BK261006-00114 | 2026-10-06 15:00:00 | —        | NO-SHOW
+ BK261006-00201 | 2026-10-06 12:00:00 | —        | NO-SHOW
+ BK261004-00155 | 2026-10-04 15:00:00 | —        | NO-SHOW
+(15 rows)
+
+== Q15 CROSS JOIN + recursive CTE: hour-by-hour free/busy grid for computer labs tomorrow
+WITH RECURSIVE slots(h) AS (SELECT 8 UNION ALL SELECT h + 1 FROM slots WHERE h < 19)
+SELECT r.resource_code,
+       string_agg(CASE WHEN fn_conflict_count(r.resource_id, (CURRENT_DATE + 1) + make_time(s.h,0,0),
+                                                (CURRENT_DATE + 1) + make_time(s.h+1,0,0)) > 0 THEN '#' ELSE '.' END,
+                  '' ORDER BY s.h) AS "08..19 (# = busy)"
+FROM resource r CROSS JOIN slots s
+WHERE r.type_id = 1
+GROUP BY r.resource_code ORDER BY r.resource_code;
+ resource_code | 08..19 (# = busy) 
+---------------+-------------------
+ LAB-101       | ............
+ LAB-102       | ............
+ LAB-201       | ............
+ LAB-305       | ............
+ LAB-306       | ............
+ LAB-401       | ############
+ LAB-CYB1      | ............
+ LAB-DS1       | ............
+ LAB-ECE1      | ............
+(9 rows)
+
+== Q16 GROUP BY ROLLUP: booking counts by department and status with sub-totals
+SELECT COALESCE(d.dept_code, 'ALL') AS dept, COALESCE(b.status, 'ALL') AS status, count(*) AS bookings
+FROM booking b JOIN app_user u ON u.user_id = b.user_id JOIN department d ON d.dept_id = u.dept_id
+GROUP BY ROLLUP (d.dept_code, b.status)
+ORDER BY d.dept_code NULLS LAST, b.status NULLS LAST;
+ dept |  status   | bookings 
+------+-----------+----------
+ ADM  | COMPLETED |        3
+ ADM  | PENDING   |        2
+ ADM  | ALL       |        5
+ CE   | APPROVED  |       13
+ CE   | CANCELLED |       11
+ CE   | COMPLETED |       40
+ CE   | PENDING   |        2
+ CE   | REJECTED  |        4
+ CE   | ALL       |       70
+ CSE  | APPROVED  |       12
+ CSE  | CANCELLED |        3
+ CSE  | COMPLETED |       23
+ CSE  | PENDING   |        1
+ CSE  | ALL       |       39
+ CYB  | APPROVED  |       16
+ CYB  | CANCELLED |        7
+ CYB  | COMPLETED |       42
+ CYB  | PENDING   |        4
+ CYB  | REJECTED  |        1
+ CYB  | ALL       |       70
+ DS   | APPROVED  |        8
+ DS   | CANCELLED |        4
+ DS   | COMPLETED |       26
+ DS   | PENDING   |        2
+ DS   | REJECTED  |        4
+ DS   | ALL       |       44
+ ECE  | APPROVED  |       14
+ ECE  | CANCELLED |        6
+ ECE  | COMPLETED |       33
+ ECE  | PENDING   |        3
+ ECE  | REJECTED  |        1
+ ECE  | ALL       |       57
+ ME   | APPROVED  |       10
+ ME   | CANCELLED |        6
+ ME   | COMPLETED |       25
+ ME   | PENDING   |        3
+ ME   | REJECTED  |        1
+ ME   | ALL       |       45
+ ALL  | ALL       |      330
+(39 rows)
+
+== Q17 Running total of approved hours per day this month (window SUM ... ROWS UNBOUNDED PRECEDING)
+SELECT day, hours, SUM(hours) OVER (ORDER BY day ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_hours
+FROM (SELECT b.start_ts::date AS day, ROUND(SUM(EXTRACT(EPOCH FROM b.end_ts - b.start_ts))/3600, 1) AS hours
+      FROM booking b WHERE b.status IN ('APPROVED','COMPLETED') AND b.start_ts >= CURRENT_DATE - 30
+      GROUP BY 1) x
+ORDER BY day;
+    day     | hours | running_hours 
+------------+-------+---------------
+ 2026-11-01 |   2.0 |           2.0
+ 2026-11-03 |   4.0 |           6.0
+ 2026-11-04 |   4.0 |          10.0
+ 2026-11-05 |   1.0 |          11.0
+ 2026-11-06 |  17.0 |          28.0
+ 2026-11-07 |   7.0 |          35.0
+ 2026-11-08 |   5.0 |          40.0
+ 2026-11-09 |   3.0 |          43.0
+ 2026-11-10 |   5.0 |          48.0
+ 2026-11-11 |   8.0 |          56.0
+ 2026-11-13 |   3.0 |          59.0
+ 2026-11-14 |   1.0 |          60.0
+ 2026-11-15 |  24.0 |          84.0
+ 2026-11-17 |   2.0 |          86.0
+ 2026-11-18 |   1.0 |          87.0
+ 2026-11-19 |   1.0 |          88.0
+ 2026-11-20 |   5.0 |          93.0
+ 2026-11-21 |   2.0 |          95.0
+ 2026-11-22 |  15.0 |         110.0
+ 2026-11-23 |   2.0 |         112.0
+ 2026-11-24 |   6.0 |         118.0
+ 2026-11-25 |   1.0 |         119.0
+ 2026-11-26 |   5.0 |         124.0
+ 2026-11-27 |   1.0 |         125.0
+ 2026-11-28 |   1.0 |         126.0
+ 2026-11-29 |   4.0 |         130.0
+ 2026-12-01 |  18.0 |         148.0
+ 2026-12-02 |   3.0 |         151.0
+ 2026-12-03 |   3.0 |         154.0
+ 2026-12-04 |   7.0 |         161.0
+ 2026-12-05 |   2.0 |         163.0
+ 2026-12-07 |   1.0 |         164.0
+ 2026-12-08 |   4.0 |         168.0
+ 2026-12-09 |   2.0 |         170.0
+ 2026-12-10 |   7.0 |         177.0
+ 2026-12-12 |   3.0 |         180.0
+ 2026-12-13 |   8.0 |         188.0
+ 2026-12-16 |   3.0 |         191.0
+ 2026-12-18 |   1.0 |         192.0
+ 2026-12-19 |   3.0 |         195.0
+ 2026-12-20 |   5.0 |         200.0
+ 2026-12-21 |   1.0 |         201.0
+ 2026-12-22 |   5.0 |         206.0
+ 2026-12-24 |   7.0 |         213.0
+ 2026-12-25 |   2.0 |         215.0
+ 2026-12-26 |   5.0 |         220.0
+ 2026-12-27 |   3.0 |         223.0
+ 2026-12-28 |   3.0 |         226.0
+ 2026-12-30 |   1.0 |         227.0
+ 2026-12-31 |   9.0 |         236.0
+(50 rows)
+
+== Q18 Peak hours: which hour of the day has the most bookings starting (mode)
+SELECT EXTRACT(HOUR FROM start_ts)::int AS hour_of_day, count(*) AS bookings,
+       RANK() OVER (ORDER BY count(*) DESC) AS rnk
+FROM booking WHERE status IN ('APPROVED','COMPLETED') GROUP BY 1 ORDER BY bookings DESC LIMIT 5;
+ hour_of_day | bookings | rnk 
+-------------+----------+-----
+          13 |       28 |   1
+          11 |       28 |   1
+          12 |       27 |   3
+           8 |       26 |   4
+          18 |       25 |   5
+(5 rows)
+
+== Q19 Views in action
+SELECT current_state, count(*) FROM v_current_availability GROUP BY current_state;
+   current_state   | count 
+-------------------+-------
+ AVAILABLE         |    38
+ RETIRED           |     1
+ UNDER_MAINTENANCE |     2
+(3 rows)
+
+SELECT * FROM v_current_availability WHERE current_state <> 'AVAILABLE' ORDER BY resource_code;
+ resource_id | resource_code |       resource_name       |     type_name      | location |        building_name         |   current_state   | current_booking | busy_until | next_booking_starts 
+-------------+---------------+---------------------------+--------------------+----------+------------------------------+-------------------+-----------------+------------+---------------------
+          37 | 3DP-002       | Creality K1 3D Printer #2 | 3D Printer         | RL-ROB   | Research & Innovation Centre | UNDER_MAINTENANCE | —               | —          | —
+          41 | EQP-SPEC      | Spectrum Analyzer (old)   | Research Equipment | RL-VLSI  | Research & Innovation Centre | RETIRED           | —               | —          | —
+           6 | LAB-401       | Computer Lab LAB-401      | Computer Lab       | LAB-401  | Academic Block 1             | UNDER_MAINTENANCE | —               | —          | —
+(3 rows)
+
+SELECT booking_ref, requested_by, resources, start_ts FROM v_pending_approvals ORDER BY start_ts LIMIT 10;
+  booking_ref   |  requested_by   |   resources    |      start_ts       
+----------------+-----------------+----------------+---------------------
+ BK261202-00302 | Saanvi Verma    | PRJ-007, SH-01 | 2026-12-02 10:00:00
+ BK261205-00063 | Jiya Nair       | LAB-DS1        | 2026-12-05 12:00:00
+ BK261206-00007 | Aarav Malhotra  | LAB-201        | 2026-12-06 10:00:00
+ BK261211-00025 | Rahul Reddy     | 3DP-003        | 2026-12-11 09:00:00
+ BK261213-00030 | Dev Bhat        | LAB-CYB1       | 2026-12-13 16:00:00
+ BK261214-00248 | Aarav Iyer      | LAB-201        | 2026-12-14 08:00:00
+ BK261214-00237 | Aarav Malhotra  | LAB-305        | 2026-12-14 17:00:00
+ BK261217-00024 | Shaurya Desai   | LAB-306        | 2026-12-17 12:00:00
+ BK261219-00324 | Prisha Malhotra | RL-VLSI        | 2026-12-19 10:00:00
+ BK261220-00015 | Vihaan Menon    | RL-AI          | 2026-12-20 13:00:00
+(10 rows)
+
+SELECT * FROM v_resource_utilization_30d ORDER BY utilization_pct DESC LIMIT 10;
+ resource_code |       resource_name       |    type_name    | utilization_pct 
+---------------+---------------------------+-----------------+-----------------
+ RL-IOT        | Research Lab RL-IOT       | Research Lab    |            3.61
+ PRJ-005       | Epson EB-X51 Projector #5 | Projector       |            3.33
+ LAB-401       | Computer Lab LAB-401      | Computer Lab    |            3.06
+ IOT-003       | Raspberry Pi 5 IoT Kit #3 | IoT Kit         |            3.06
+ IOT-001       | Raspberry Pi 5 IoT Kit #1 | IoT Kit         |            2.50
+ RL-ROB        | Research Lab RL-ROB       | Research Lab    |            1.67
+ RL-VLSI       | Research Lab RL-VLSI      | Research Lab    |            1.67
+ PRJ-003       | Epson EB-X51 Projector #3 | Projector       |            1.67
+ LAB-306       | Computer Lab LAB-306      | Computer Lab    |            1.67
+ SC-311        | Smart Classroom SC-311    | Smart Classroom |            1.39
+(10 rows)
+
+SELECT * FROM fn_monthly_utilization_report((CURRENT_DATE - 30)) WHERE bookings > 0 ORDER BY utilization_pct DESC LIMIT 10;
+ resource_code |       resource_name       | bookings | booked_hours | utilization_pct 
+---------------+---------------------------+----------+--------------+-----------------
+ RL-IOT        | Research Lab RL-IOT       |        3 |         13.0 |            3.61
+ PRJ-005       | Epson EB-X51 Projector #5 |        4 |         12.0 |            3.33
+ IOT-003       | Raspberry Pi 5 IoT Kit #3 |        3 |         11.0 |            3.06
+ LAB-401       | Computer Lab LAB-401      |        4 |         11.0 |            3.06
+ IOT-001       | Raspberry Pi 5 IoT Kit #1 |        3 |          9.0 |            2.50
+ PRJ-003       | Epson EB-X51 Projector #3 |        2 |          6.0 |            1.67
+ LAB-306       | Computer Lab LAB-306      |        2 |          6.0 |            1.67
+ RL-ROB        | Research Lab RL-ROB       |        1 |          6.0 |            1.67
+ RL-VLSI       | Research Lab RL-VLSI      |        2 |          6.0 |            1.67
+ IOT-002       | Raspberry Pi 5 IoT Kit #2 |        3 |          5.0 |            1.39
+(10 rows)
+
+== Q20 Index performance demo on a 200 000-row copy of BOOKING (EXPLAIN ANALYZE before/after)
+BEGIN;
+BEGIN
+CREATE TEMP TABLE perf_booking AS
+SELECT g AS booking_id, (g % 40) + 1 AS resource_id,
+       (CURRENT_DATE - 200) + (g % 9000) * INTERVAL '1 hour' AS start_ts,
+       (CURRENT_DATE - 200) + (g % 9000) * INTERVAL '1 hour' + INTERVAL '2 hour' AS end_ts
+FROM generate_series(1, 200000) g;
+SELECT 200000
+ANALYZE perf_booking;
+ANALYZE
+EXPLAIN ANALYZE SELECT count(*) FROM perf_booking
+ WHERE resource_id = 4 AND start_ts < CURRENT_DATE + TIME '12:00' AND CURRENT_DATE + TIME '10:00' < end_ts;
+                                                                                 QUERY PLAN                                                                                  
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=6783.11..6783.12 rows=1 width=8) (actual time=13.527..13.529 rows=1 loops=1)
+   ->  Seq Scan on perf_booking  (cost=0.00..6780.00 rows=1244 width=0) (actual time=13.524..13.524 rows=0 loops=1)
+         Filter: ((resource_id = 4) AND (start_ts < (CURRENT_DATE + '12:00:00'::time without time zone)) AND ((CURRENT_DATE + '10:00:00'::time without time zone) < end_ts))
+         Rows Removed by Filter: 200000
+ Planning Time: 0.094 ms
+ Execution Time: 13.548 ms
+(6 rows)
+
+CREATE INDEX idx_perf_res_time ON perf_booking (resource_id, start_ts, end_ts);
+CREATE INDEX
+ANALYZE perf_booking;
+ANALYZE
+EXPLAIN ANALYZE SELECT count(*) FROM perf_booking
+ WHERE resource_id = 4 AND start_ts < CURRENT_DATE + TIME '12:00' AND CURRENT_DATE + TIME '10:00' < end_ts;
+                                                                                      QUERY PLAN                                                                                       
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=1401.37..1401.38 rows=1 width=8) (actual time=0.034..0.035 rows=1 loops=1)
+   ->  Bitmap Heap Scan on perf_booking  (cost=46.17..1398.26 rows=1245 width=0) (actual time=0.031..0.032 rows=0 loops=1)
+         Recheck Cond: ((resource_id = 4) AND (start_ts < (CURRENT_DATE + '12:00:00'::time without time zone)))
+         Filter: ((CURRENT_DATE + '10:00:00'::time without time zone) < end_ts)
+         ->  Bitmap Index Scan on idx_perf_res_time  (cost=0.00..45.86 rows=1245 width=0) (actual time=0.028..0.028 rows=0 loops=1)
+               Index Cond: ((resource_id = 4) AND (start_ts < (CURRENT_DATE + '12:00:00'::time without time zone)) AND (end_ts > (CURRENT_DATE + '10:00:00'::time without time zone)))
+ Planning Time: 0.179 ms
+ Execution Time: 0.060 ms
+(8 rows)
+
+ROLLBACK;
+ROLLBACK
+== Q21 JSONB query using the GIN index: equipment with 4 GPUs or HDMI ports
+SELECT resource_code, resource_name, specs FROM resource WHERE specs @> '{"gpus": 4}' OR specs ? 'hdmi';
+ resource_code |       resource_name       |            specs            
+---------------+---------------------------+-----------------------------
+ PRJ-001       | Epson EB-X51 Projector #1 | {"hdmi": 2, "lumens": 3600}
+ PRJ-002       | Epson EB-X51 Projector #2 | {"hdmi": 2, "lumens": 3600}
+ PRJ-003       | Epson EB-X51 Projector #3 | {"hdmi": 2, "lumens": 3600}
+ PRJ-004       | Epson EB-X51 Projector #4 | {"hdmi": 2, "lumens": 3600}
+ PRJ-005       | Epson EB-X51 Projector #5 | {"hdmi": 2, "lumens": 3600}
+ PRJ-006       | Epson EB-X51 Projector #6 | {"hdmi": 2, "lumens": 3600}
+ PRJ-007       | Epson EB-X51 Projector #7 | {"hdmi": 2, "lumens": 3600}
+ PRJ-008       | Epson EB-X51 Projector #8 | {"hdmi": 2, "lumens": 3600}
+ EQP-GPU1      | NVIDIA DGX Workstation    | {"gpu": "A100", "gpus": 4}
+(9 rows)
+

@@ -1,0 +1,321 @@
+Pager usage is off.
+DO $$
+DECLARE r TEXT;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['p1_student','p1_faculty','p1_coordinator','p1_admin','p1_maintenance','p1_management'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN EXECUTE format('CREATE ROLE %I NOLOGIN', r); END IF;
+  END LOOP;
+  -- login accounts (demo passwords – change them in a real deployment)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'p1_stu_demo')   THEN CREATE ROLE p1_stu_demo   LOGIN PASSWORD 'Stu#Demo2026'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'p1_coord_demo') THEN CREATE ROLE p1_coord_demo LOGIN PASSWORD 'Crd#Demo2026'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'p1_app')        THEN CREATE ROLE p1_app        LOGIN PASSWORD 'App#Demo2026'; END IF;
+END $$;
+DO
+GRANT p1_student     TO p1_stu_demo;
+psql:08_security_rbac.sql:21: NOTICE:  role "p1_stu_demo" has already been granted membership in role "p1_student" by role "postgres"
+GRANT ROLE
+GRANT p1_coordinator TO p1_coord_demo;
+psql:08_security_rbac.sql:22: NOTICE:  role "p1_coord_demo" has already been granted membership in role "p1_coordinator" by role "postgres"
+GRANT ROLE
+GRANT p1_faculty     TO p1_app;
+psql:08_security_rbac.sql:23: NOTICE:  role "p1_app" has already been granted membership in role "p1_faculty" by role "postgres"
+GRANT ROLE
+REVOKE ALL ON ALL TABLES    IN SCHEMA public FROM PUBLIC;
+REVOKE
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+REVOKE
+REVOKE ALL ON ALL PROCEDURES IN SCHEMA public FROM PUBLIC;
+REVOKE
+GRANT USAGE ON SCHEMA public TO p1_student, p1_faculty, p1_coordinator, p1_admin, p1_maintenance, p1_management;
+GRANT
+GRANT SELECT ON resource, resource_type, location, building, v_public_schedule, v_current_availability TO p1_student;
+GRANT
+GRANT SELECT ON booking, booking_item TO p1_student;
+GRANT
+GRANT EXECUTE ON FUNCTION fn_is_resource_available(INT, TIMESTAMP, TIMESTAMP), fn_conflict_count(INT, TIMESTAMP, TIMESTAMP, INT) TO p1_student, p1_faculty;
+GRANT
+GRANT EXECUTE ON PROCEDURE sp_create_booking, sp_cancel_booking, sp_record_usage TO p1_student, p1_faculty;
+GRANT
+GRANT p1_student TO p1_faculty;
+psql:08_security_rbac.sql:38: NOTICE:  role "p1_faculty" has already been granted membership in role "p1_student" by role "postgres"
+GRANT ROLE
+GRANT SELECT ON v_booking_details TO p1_faculty;
+GRANT
+GRANT EXECUTE ON PROCEDURE sp_reschedule_booking TO p1_faculty;
+GRANT
+GRANT p1_faculty TO p1_coordinator;
+psql:08_security_rbac.sql:43: NOTICE:  role "p1_coordinator" has already been granted membership in role "p1_faculty" by role "postgres"
+GRANT ROLE
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO p1_coordinator;
+GRANT
+GRANT INSERT, UPDATE ON resource, location, maintenance TO p1_coordinator;
+GRANT
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO p1_coordinator;
+GRANT
+GRANT EXECUTE ON PROCEDURE sp_decide_booking TO p1_coordinator;
+GRANT
+GRANT SELECT ON resource, location, maintenance TO p1_maintenance;
+GRANT
+GRANT UPDATE (status, end_ts, cost) ON maintenance TO p1_maintenance;
+GRANT
+GRANT SELECT ON v_resource_utilization_30d, v_booking_details, v_current_availability TO p1_management;
+GRANT
+GRANT EXECUTE ON FUNCTION fn_monthly_utilization_report(DATE), fn_resource_utilization_pct(INT, DATE, DATE) TO p1_management;
+GRANT
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO p1_admin;
+GRANT
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO p1_admin;
+GRANT
+GRANT EXECUTE ON ALL PROCEDURES IN SCHEMA public TO p1_admin;
+GRANT
+REVOKE UPDATE, DELETE ON booking_audit FROM p1_admin, p1_coordinator;
+REVOKE
+ALTER TABLE booking ENABLE ROW LEVEL SECURITY;
+ALTER TABLE
+DROP POLICY IF EXISTS pol_booking_owner ON booking;
+psql:08_security_rbac.sql:68: NOTICE:  policy "pol_booking_owner" for relation "booking" does not exist, skipping
+DROP POLICY
+DROP POLICY IF EXISTS pol_booking_staff ON booking;
+psql:08_security_rbac.sql:69: NOTICE:  policy "pol_booking_staff" for relation "booking" does not exist, skipping
+DROP POLICY
+CREATE POLICY pol_booking_owner ON booking FOR SELECT TO p1_student
+       USING (user_id = NULLIF(current_setting('app.current_user_id', true), '')::int);
+CREATE POLICY
+CREATE POLICY pol_booking_staff ON booking FOR ALL TO p1_coordinator, p1_admin, p1_management USING (true) WITH CHECK (true);
+CREATE POLICY
+--- RBAC test 1: student tries to insert a booking directly (bypassing rules) -> permission denied
+SET ROLE p1_stu_demo;
+SET
+INSERT INTO booking(booking_ref, user_id, purpose, start_ts, end_ts) VALUES ('HACK', 1, 'x', now(), now() + interval '1 h');
+psql:08_security_rbac.sql:78: ERROR:  permission denied for table booking
+RESET ROLE;
+RESET
+--- RBAC test 2: student tries to read other users' e-mail/phone -> permission denied
+SET ROLE p1_stu_demo;
+SET
+SELECT email, phone FROM app_user LIMIT 1;
+psql:08_security_rbac.sql:83: ERROR:  permission denied for table app_user
+RESET ROLE;
+RESET
+--- RBAC test 3: RLS – student 1 sees only his/her own bookings
+SET ROLE p1_stu_demo;
+SET
+SET app.current_user_id = '1';
+SET
+SELECT count(*) AS my_visible_bookings, count(DISTINCT user_id) AS distinct_owners FROM booking;
+ my_visible_bookings | distinct_owners 
+---------------------+-----------------
+                   3 |               1
+(1 row)
+
+RESET app.current_user_id;
+RESET
+RESET ROLE;
+RESET
+--- RBAC test 4: student CAN book a projector through the procedure (SECURITY DEFINER)
+SET ROLE p1_stu_demo;
+SET
+SET app.current_user_id = '1';
+SET
+BEGIN;
+BEGIN
+CALL sp_create_booking(1, ARRAY['PRJ-008'], (CURRENT_DATE + 50) + TIME '10:00', (CURRENT_DATE + 50) + TIME '11:00', 'RBAC demo', 1, NULL, NULL);
+ p_booking_id | p_status 
+--------------+----------
+          340 | APPROVED
+(1 row)
+
+ROLLBACK;
+ROLLBACK
+--- RBAC test 4b: the same student tries to book on behalf of user 2 -> rejected
+CALL sp_create_booking(2, ARRAY['PRJ-008'], (CURRENT_DATE + 50) + TIME '10:00', (CURRENT_DATE + 50) + TIME '11:00', 'impersonation', 1, NULL, NULL);
+psql:08_security_rbac.sql:100: ERROR:  Session user 1 may not create bookings for user 2
+CONTEXT:  PL/pgSQL function sp_create_booking(integer,text[],timestamp without time zone,timestamp without time zone,text,integer,integer,text) line 15 at RAISE
+RESET app.current_user_id;
+RESET
+RESET ROLE;
+RESET
+--- RBAC test 5: maintenance staff may update only status/end_ts/cost, not the issue text
+SET ROLE p1_maintenance;
+SET
+UPDATE maintenance SET issue = 'tampered' WHERE maintenance_id = 1;
+psql:08_security_rbac.sql:106: ERROR:  permission denied for table maintenance
+BEGIN;
+BEGIN
+UPDATE maintenance SET cost = cost WHERE maintenance_id = 1;
+UPDATE 1
+ROLLBACK;
+ROLLBACK
+RESET ROLE;
+RESET
+--- RBAC test 6: coordinator cannot erase the audit trail
+SET ROLE p1_coord_demo;
+SET
+DELETE FROM booking_audit WHERE audit_id = 1;
+psql:08_security_rbac.sql:112: ERROR:  permission denied for table booking_audit
+RESET ROLE;
+RESET
+--- Privilege matrix (information_schema)
+SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privileges
+FROM information_schema.role_table_grants
+WHERE grantee LIKE 'p1_%' GROUP BY grantee, table_name ORDER BY grantee, table_name;
+    grantee     |         table_name         |         privileges          
+----------------+----------------------------+-----------------------------
+ p1_admin       | app_user                   | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | approval                   | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | booking                    | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | booking_audit              | INSERT,SELECT
+ p1_admin       | booking_item               | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | building                   | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | cancellation               | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | department                 | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | location                   | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | maintenance                | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | resource                   | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | resource_type              | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | usage_log                  | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | v_booking_details          | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | v_current_availability     | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | v_pending_approvals        | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | v_public_schedule          | DELETE,INSERT,SELECT,UPDATE
+ p1_admin       | v_resource_utilization_30d | DELETE,INSERT,SELECT,UPDATE
+ p1_coordinator | app_user                   | SELECT
+ p1_coordinator | approval                   | SELECT
+ p1_coordinator | booking                    | SELECT
+ p1_coordinator | booking_audit              | SELECT
+ p1_coordinator | booking_item               | SELECT
+ p1_coordinator | building                   | SELECT
+ p1_coordinator | cancellation               | SELECT
+ p1_coordinator | department                 | SELECT
+ p1_coordinator | location                   | INSERT,SELECT,UPDATE
+ p1_coordinator | maintenance                | INSERT,SELECT,UPDATE
+ p1_coordinator | resource                   | INSERT,SELECT,UPDATE
+ p1_coordinator | resource_type              | SELECT
+ p1_coordinator | usage_log                  | SELECT
+ p1_coordinator | v_booking_details          | SELECT
+ p1_coordinator | v_current_availability     | SELECT
+ p1_coordinator | v_pending_approvals        | SELECT
+ p1_coordinator | v_public_schedule          | SELECT
+ p1_coordinator | v_resource_utilization_30d | SELECT
+ p1_faculty     | v_booking_details          | SELECT
+ p1_maintenance | location                   | SELECT
+ p1_maintenance | maintenance                | SELECT
+ p1_maintenance | resource                   | SELECT
+ p1_management  | v_booking_details          | SELECT
+ p1_management  | v_current_availability     | SELECT
+ p1_management  | v_resource_utilization_30d | SELECT
+ p1_student     | booking                    | SELECT
+ p1_student     | booking_item               | SELECT
+ p1_student     | building                   | SELECT
+ p1_student     | location                   | SELECT
+ p1_student     | resource                   | SELECT
+ p1_student     | resource_type              | SELECT
+ p1_student     | v_current_availability     | SELECT
+ p1_student     | v_public_schedule          | SELECT
+(51 rows)
+
+CREATE OR REPLACE FUNCTION fn_search_resources_unsafe(p_keyword TEXT)
+RETURNS TABLE (resource_code VARCHAR, resource_name VARCHAR) LANGUAGE plpgsql AS $$
+BEGIN
+    RETURN QUERY EXECUTE
+      'SELECT resource_code, resource_name FROM resource WHERE status = ''ACTIVE'' AND resource_name ILIKE ''%' || p_keyword || '%''';
+END $$;
+CREATE FUNCTION
+CREATE OR REPLACE FUNCTION fn_search_resources_safe(p_keyword TEXT)
+RETURNS TABLE (resource_code VARCHAR, resource_name VARCHAR) LANGUAGE plpgsql AS $$
+BEGIN
+    RETURN QUERY EXECUTE
+      'SELECT resource_code, resource_name FROM resource WHERE status = ''ACTIVE'' AND resource_name ILIKE ''%'' || $1 || ''%'''
+      USING p_keyword;
+END $$;
+CREATE FUNCTION
+--- Normal search for "projector"
+SELECT * FROM fn_search_resources_safe('projector');
+ resource_code |       resource_name       
+---------------+---------------------------
+ PRJ-001       | Epson EB-X51 Projector #1
+ PRJ-002       | Epson EB-X51 Projector #2
+ PRJ-003       | Epson EB-X51 Projector #3
+ PRJ-004       | Epson EB-X51 Projector #4
+ PRJ-005       | Epson EB-X51 Projector #5
+ PRJ-006       | Epson EB-X51 Projector #6
+ PRJ-007       | Epson EB-X51 Projector #7
+ PRJ-008       | Epson EB-X51 Projector #8
+(8 rows)
+
+--- Injection payload against the UNSAFE function: returns RETIRED / hidden rows too
+SELECT * FROM fn_search_resources_unsafe($$' OR 1=1 --$$);
+ resource_code |          resource_name          
+---------------+---------------------------------
+ LAB-101       | Computer Lab LAB-101
+ LAB-102       | Computer Lab LAB-102
+ LAB-201       | Computer Lab LAB-201
+ LAB-305       | Computer Lab LAB-305
+ LAB-306       | Computer Lab LAB-306
+ SH-01         | Seminar Hall SH-01
+ SH-02         | Seminar Hall SH-02
+ AUD-1         | Main Auditorium AUD-1
+ SC-210        | Smart Classroom SC-210
+ SC-211        | Smart Classroom SC-211
+ SC-310        | Smart Classroom SC-310
+ SC-311        | Smart Classroom SC-311
+ RL-IOT        | Research Lab RL-IOT
+ RL-ROB        | Research Lab RL-ROB
+ RL-VLSI       | Research Lab RL-VLSI
+ LAB-ECE1      | Computer Lab LAB-ECE1
+ LAB-DS1       | Computer Lab LAB-DS1
+ LAB-CYB1      | Computer Lab LAB-CYB1
+ SH-03         | Seminar Hall SH-03
+ PRJ-001       | Epson EB-X51 Projector #1
+ PRJ-002       | Epson EB-X51 Projector #2
+ PRJ-003       | Epson EB-X51 Projector #3
+ PRJ-004       | Epson EB-X51 Projector #4
+ PRJ-005       | Epson EB-X51 Projector #5
+ PRJ-006       | Epson EB-X51 Projector #6
+ PRJ-007       | Epson EB-X51 Projector #7
+ PRJ-008       | Epson EB-X51 Projector #8
+ IOT-001       | Raspberry Pi 5 IoT Kit #1
+ IOT-002       | Raspberry Pi 5 IoT Kit #2
+ IOT-003       | Raspberry Pi 5 IoT Kit #3
+ IOT-004       | Raspberry Pi 5 IoT Kit #4
+ IOT-005       | Raspberry Pi 5 IoT Kit #5
+ IOT-006       | Raspberry Pi 5 IoT Kit #6
+ 3DP-001       | Creality K1 3D Printer #1
+ 3DP-003       | Creality K1 3D Printer #3
+ EQP-OSC1      | Keysight DSOX1204G Oscilloscope
+ EQP-GPU1      | NVIDIA DGX Workstation
+ EQP-SPEC      | Spectrum Analyzer (old)
+ LAB-401       | Computer Lab LAB-401
+ 3DP-002       | Creality K1 3D Printer #2
+ RL-AI         | Research Lab RL-AI
+(41 rows)
+
+--- Same payload against the SAFE function: treated as plain text -> 0 rows
+SELECT * FROM fn_search_resources_safe($$' OR 1=1 --$$);
+ resource_code | resource_name 
+---------------+---------------
+(0 rows)
+
+--- Prepared statement (server-side) – parameters are typed, never parsed as SQL
+PREPARE find_user_bookings(TEXT) AS
+  SELECT b.booking_ref, b.status FROM booking b JOIN app_user u USING (user_id) WHERE u.univ_id = $1 LIMIT 3;
+PREPARE
+EXECUTE find_user_bookings('F0056');
+  booking_ref   |  status   
+----------------+-----------
+ BK260909-00004 | APPROVED
+ BK261231-00042 | PENDING
+ BK260902-00043 | COMPLETED
+(3 rows)
+
+EXECUTE find_user_bookings($$' OR 1=1 --$$);
+ booking_ref | status 
+-------------+--------
+(0 rows)
+
+DEALLOCATE find_user_bookings;
+DEALLOCATE
+REVOKE ALL ON FUNCTION fn_search_resources_unsafe(TEXT) FROM PUBLIC;
+REVOKE
+GRANT EXECUTE ON FUNCTION fn_search_resources_safe(TEXT) TO p1_student;
+GRANT
